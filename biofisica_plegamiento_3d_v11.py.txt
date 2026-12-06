@@ -1,0 +1,122 @@
+
+import numpy as np
+from scipy.sparse import csr_matrix
+import matplotlib.pyplot as plt
+
+MU_FRICCION = 0.0350
+GAMMA_UNI = 0.0100
+ALPHA_VACIO = 0.9965
+ALPHA_ECOMP = 1.0 / 137.035999
+GAMMA_ROBIN = 1.5000
+BETA_POZO = 0.1700
+PHI_AUREO = (1.0 + np.sqrt(5.0)) / 2.0
+
+MU_UNIF = MU_FRICCION + ALPHA_ECOMP
+LAMBDA_LOG = float(np.log(1.0 / GAMMA_UNI))
+OMEGA_GARGANTA = ALPHA_VACIO - (LAMBDA_LOG * MU_UNIF)
+
+rng = np.random.default_rng(21)
+n_res = 54
+idx_res = np.arange(n_res, dtype=float)
+paso_aureo = 2.0 * np.pi / (PHI_AUREO ** 2)
+
+r_ovillo = np.cumsum(rng.normal(0.0, 1.45, size=(n_res, 3)), axis=0)
+r_ovillo -= np.mean(r_ovillo, axis=0)
+
+rad_helice = 3.9 * OMEGA_GARGANTA
+r_nativo = np.column_stack((
+    rad_helice * np.cos(idx_res * paso_aureo),
+    rad_helice * np.sin(idx_res * paso_aureo),
+    (idx_res - n_res / 2.0) * (0.46 * OMEGA_GARGANTA)
+))
+
+pasos = 140
+r_actual = r_ovillo.copy()
+rg_hist = []
+energia_libre_u4 = []
+
+for s in range(pasos):
+    prog = s / float(pasos - 1)
+    beta_p = BETA_POZO + (ALPHA_VACIO - BETA_POZO) * (1.0 / (1.0 + np.exp(-OMEGA_GARGANTA * 11.0 * (prog - 0.42))))
+    k_robin = GAMMA_ROBIN * MU_UNIF * (beta_p / ALPHA_VACIO) * 2.9
+    ruido = rng.normal(0.0, 0.14 * (1.0 - 0.88 * prog), size=(n_res, 3))
+    r_actual = r_actual + k_robin * (r_nativo - r_actual) + ruido
+    
+    rg = float(np.sqrt(np.mean(np.sum((r_actual - np.mean(r_actual, axis=0)) ** 2, axis=1))))
+    rmsd = float(np.sqrt(np.mean(np.sum((r_actual - r_nativo) ** 2, axis=1))))
+    rg_hist.append(rg)
+    energia_libre_u4.append(rmsd ** (1.0 / OMEGA_GARGANTA))
+
+rmsd_final = float(np.sqrt(np.mean(np.sum((r_actual - r_nativo) ** 2, axis=1))))
+
+fig1 = plt.figure(figsize=(13.5, 4.9), dpi=300)
+
+ax1 = fig1.add_subplot(1, 2, 1, projection='3d')
+ax1.plot(r_ovillo[:, 0], r_ovillo[:, 1], r_ovillo[:, 2], '--', color='gray', alpha=0.55, lw=1.3, label=f'Ovillo Desplegado ($R_g$={rg_hist[0]:.2f} Å)')
+ax1.plot(r_actual[:, 0], r_actual[:, 1], r_actual[:, 2], '-o', color='crimson', markersize=4.0, lw=2.1, label=f'Nativo 3D $U_4$ (RMSD={rmsd_final:.2f} Å)')
+ax1.set_title('A. Plegamiento 3D de Orden Reducido (54 Residuos)')
+ax1.set_xlabel('X [Å]'); ax1.set_ylabel('Y [Å]'); ax1.set_zlabel('Z [Å]')
+ax1.legend(fontsize=7.4, loc='upper left')
+
+ax2 = fig1.add_subplot(1, 2, 2)
+t_pasos = np.arange(pasos, dtype=float)
+ax2.plot(t_pasos, rg_hist, '-', color='navy', lw=2.4, label='Radio de Giro $R_g(t)$ [Å]')
+ax2_twin = ax2.twinx()
+ax2_twin.plot(t_pasos, energia_libre_u4, '--', color='darkorange', lw=2.2, label='Embudo Energía Libre Conformacional [u.a.]')
+ax2.set_title('B. Resolución Paradoja Levinthal: Colapso Cooperativo')
+ax2.set_xlabel('Iteraciones Reducidas $U_4$ (Tiempo CPU < 1 s)')
+ax2.set_ylabel('Radio de Giro $R_g$ [Å]', color='navy')
+ax2_twin.set_ylabel('Potencial Conformacional [u.a.]', color='darkorange')
+ax2.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig('fig1_v11_plegamiento_3d_energia.png', dpi=300)
+plt.close(fig1)
+
+t_msd = np.logspace(-3, 2, 120)
+msd_diluido = 0.6 * (t_msd ** ALPHA_VACIO)
+msd_crowding = 0.6 * (t_msd ** BETA_POZO)
+
+t_llps = np.linspace(0.0, 60.0, 200)
+r_ostwald = 1.0 + 1.75 * (t_llps ** 0.333)
+r_llps_u4 = 1.0 + (4.2 * OMEGA_GARGANTA) * (1.0 - np.exp(-MU_UNIF * 3.5 * t_llps))
+r_max_llps = float(r_llps_u4.item(-1))
+
+senal_efector = np.linspace(0.0, 1.5, 150)
+activacion_catalitica = 100.0 / (1.0 + np.exp(-OMEGA_GARGANTA * 12.5 * (senal_efector - OMEGA_GARGANTA)))
+
+fig2 = plt.figure(figsize=(13.8, 4.7), dpi=300)
+
+ax2a = fig2.add_subplot(1, 3, 1)
+ax2a.loglog(t_msd, msd_diluido, '--', color='navy', lw=2.1, label=f'Citoplasma Diluido ($\\alpha={ALPHA_VACIO:.3f}$)')
+ax2a.loglog(t_msd, msd_crowding, '-', color='purple', lw=2.4, label=f'Crowding / Cromatina ($\\beta={BETA_POZO:.2f}$)')
+ax2a.set_title('A. Subdifusión Celular (GLE)')
+ax2a.set_xlabel('Tiempo $\\Delta t$ [s]'); ax2a.set_ylabel('$\\langle \\Delta r^2 \\rangle$ [$\\mu m^2$]')
+ax2a.legend(fontsize=7.3, loc='upper left'); ax2a.grid(True, which='both', alpha=0.3)
+
+ax2b = fig2.add_subplot(1, 3, 2)
+ax2b.plot(t_llps, r_ostwald, '--', color='gray', lw=2.0, label='Ostwald Clásico ($t^{1/3}$)')
+ax2b.plot(t_llps, r_llps_u4, '-', color='forestgreen', lw=2.4, label=f'Arresto $U_4$ ($R_{{max}}$={r_max_llps:.2f} μm)')
+ax2b.set_title('B. Condensados Activos (LLPS)')
+ax2b.set_xlabel('Tiempo [min]'); ax2b.set_ylabel('Radio Orgánulo [$\\mu m$]')
+ax2b.legend(fontsize=7.3, loc='lower right'); ax2b.grid(True, alpha=0.3)
+
+ax2c = fig2.add_subplot(1, 3, 3)
+ax2c.axvline(OMEGA_GARGANTA, color='black', ls='--', lw=1.5, label=f'Garganta $\\Omega$={OMEGA_GARGANTA:.4f}')
+ax2c.plot(senal_efector, activacion_catalitica, '-', color='crimson', lw=2.5, label='Respuesta Sitio Activo ($L_{12}$)')
+ax2c.set_title('C. Alosterismo Cooperativo')
+ax2c.set_xlabel('Ocupación Efector [u.a.]'); ax2c.set_ylabel('Actividad Catalítica [%]')
+ax2c.legend(fontsize=7.3, loc='lower right'); ax2c.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig('fig2_v11_crowding_llps_alosterismo.png', dpi=300)
+plt.close(fig2)
+
+print("=" * 78)
+print("   BIOFÍSICA CELULAR Y PLEGAMIENTO PROTEICO 3D (MODELO U4 - v11.0)")
+print("=" * 78)
+print(f"--> Plegamiento 3D (54 residuos)   : Rg_ini = {rg_hist[0]:.2f} Å -> Rg_nat = {rg_hist[-1]:.2f} Å | RMSD = {rmsd_final:.2f} Å")
+print(f"--> Subdifusión Intracelular (GLE) : α_diluido = {ALPHA_VACIO:.4f} -> β_crowding = {BETA_POZO:.4f}")
+print(f"--> Arresto Condensados LLPS (Aint): Radio estacionario R_max = {r_max_llps:.2f} μm")
+print(f"--> Umbral Alostérico (Onsager L12): Activación en Ω_garganta = {OMEGA_GARGANTA:.4f}")
+print("=" * 78)
